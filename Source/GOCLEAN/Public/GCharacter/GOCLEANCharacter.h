@@ -353,6 +353,7 @@ private:
 	int32 GetAnimID() { return AnimID; }
 
 
-	float LastSentAimPitch = 0.f;
-
+	float LastSentAimPitch = 0.0f;
+	float TargetCameraZ = 60.0f;
+	bool bIsCameraInterpolating = false;
 };

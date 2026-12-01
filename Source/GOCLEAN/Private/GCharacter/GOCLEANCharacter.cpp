@@ -130,6 +130,19 @@ void AGOCLEANCharacter::Tick(float DeltaTime)
 
 			LastSentAimPitch = LocalAimPitch;
 		}
+
+		if (bIsCameraInterpolating == true)
+		{
+			FVector CameraLocation = CameraComp->GetRelativeLocation();
+			CameraLocation.Z = FMath::FInterpTo(CameraLocation.Z, TargetCameraZ, DeltaTime, 5.0);
+			CameraComp->SetRelativeLocation(CameraLocation);
+
+			if (FMath::IsNearlyEqual(CameraLocation.Z, TargetCameraZ, 0.1f))
+			{
+				CameraLocation.Z = TargetCameraZ;
+				bIsCameraInterpolating = false;
+			}
+		}
 	}
 }
 
@@ -442,16 +455,20 @@ void AGOCLEANCharacter::Crouch()
 	{
 		GetCharacterMovement()->UCharacterMovementComponent::UnCrouch();
 
-		CameraComp->SetRelativeLocation(FVector(-10.0f, 0.0f, 60.0f));
+		//CameraComp->SetRelativeLocation(FVector(-10.0f, 0.0f, 60.0f));
+		TargetCameraZ = 60.0f;
+		bIsCameraInterpolating = true;
 		GetCharacterMovement()->MaxWalkSpeed = StatsComp->GetWalkSpeed();
 
 		SetAnimState(EPlayerAnimState::Stand);
 	}
-	else if(AnimState == EPlayerAnimState::Stand)
+	else if(AnimState == EPlayerAnimState::Stand || AnimState == EPlayerAnimState::Idle)
 	{
 		GetCharacterMovement()->UCharacterMovementComponent::Crouch();
 
-		CameraComp->SetRelativeLocation(FVector(-10.0f, 0.0f, 30.0f));
+		//CameraComp->SetRelativeLocation(FVector(-10.0f, 0.0f, 30.0f));
+		TargetCameraZ = 30.0f;
+		bIsCameraInterpolating = true;
 		GetCharacterMovement()->MaxWalkSpeed = StatsComp->GetCrouchSpeed();
 
 		SetAnimState(EPlayerAnimState::Crouch);
@@ -686,7 +703,7 @@ void AGOCLEANCharacter::SetHeldObjectRelativeTransform(AGNonfixedObject* NewObj)
 
 	SetAnimID(EquipData->IdleAnimID_First);
 	OnRep_AnimID();
-	AnimState = EPlayerAnimState::Idle;
+	//AnimState = EPlayerAnimState::Idle;
 }
 void AGOCLEANCharacter::DropHeldObject(int32 Index)
 {
@@ -710,7 +727,7 @@ void AGOCLEANCharacter::DropHeldObject(int32 Index)
 
 	SetAnimID(EquipData->IdleAnimID_First);
 	OnRep_AnimID();
-	AnimState = EPlayerAnimState::Stand;
+	//AnimState = EPlayerAnimState::Stand;
 }
 
 void AGOCLEANCharacter::OnRep_AnimID()
