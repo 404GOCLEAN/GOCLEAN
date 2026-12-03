@@ -9,6 +9,8 @@
 
 class APlayerSessionState;
 class UDataTable;
+class AGhostBase;
+class AGhostSpawnPoint;
 
 /**
  * 
@@ -62,6 +64,20 @@ public:
 protected:
 
     virtual void BeginPlay() override;
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+private:
+    UPROPERTY(Transient)
+    TObjectPtr<AGhostBase> SpawnedGhost;
+    UPROPERTY(Transient)
+    TObjectPtr<AGhostSpawnPoint> GhostSpawnPoint;
+    bool bGhostSpawnCompleted = false;
+    double GhostSpawnDeadline = 0.0;
+    FTimerHandle GhostSpawnRetryTimer;
+    void TrySpawnGhost();
+    bool SpawnGhostFromPoint(AGhostSpawnPoint* Point);
+
+protected:
 
     virtual void PostLogin(APlayerController* NewPlayer) override;
 
