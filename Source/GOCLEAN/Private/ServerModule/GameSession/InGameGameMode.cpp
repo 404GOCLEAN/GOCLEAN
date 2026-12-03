@@ -7,6 +7,14 @@
 #include "ServerModule/GameSession/GameSessionInstance.h"
 
 #include "GCharacter/GOCLEANPlayerController.h"
+#include "GCharacter/GOCLEANCharacter.h"
+#include "GEnemy/GhostSpawnPoint.h"
+#include "GEnemy/Base/GhostBase.h"
+#include "GEnemy/GhostAIController.h"
+#include "GMapSystem/Server/GMapManager.h"
+#include "Engine/TargetPoint.h"
+#include "EngineUtils.h"
+#include "TimerManager.h"
 
 AInGameGameMode::AInGameGameMode()
 {
@@ -27,6 +35,28 @@ void AInGameGameMode::BeginPlay()
     Super::BeginPlay();
 
     InitializeGame();
+    if (!HasAuthority()) return;
+
+    int32 PointCount = 0;
+    for (TActorIterator<AGhostSpawnPoint> It(GetWorld()); It; ++It)
+    {
+        GhostSpawnPoint = *It;
+        ++PointCount;
+    }
+    if (PointCount == 0) return; // Existing maps keep their placed ghosts.
+    if (PointCount != 1)
+    {
+        UE_LOG(LogTemp, Error, TEXT("[GhostSpawn] Expected one spawn point, found %d."), PointCount);
+        return;
+    }
+    for (TActorIterator<AGhostBase> It(GetWorld()); It; ++It)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[GhostSpawn] Existing ghost %s; skipping dynamic spawn."), *It->GetName());
+        return;
+    }
+    GhostSpawnDeadline = GetWorld()->GetTimeSeconds() + 60.0;
+    GetWorldTimerManager().SetTimer(GhostSpawnRetryTimer, this,
+        &AInGameGameMode::TrySpawnGhost, 0.25f, true);
 }
 
 
@@ -613,4 +643,93 @@ void AInGameGameMode::UpdateExtractionCountdown()
         // 제한시간 종료
         FinishGame(true);
     }
+}
+
+
+void AInGameGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+    GetWorldTimerManager().ClearTimer(GhostSpawnRetryTimer);
+    Super::EndPlay(EndPlayReason);
+}
+
+void AInGameGameMode::TrySpawnGhost()
+{
+    if (!HasAuthority() || bGhostSpawnCompleted) return;
+    if (GetWorld()->GetTimeSeconds() >= GhostSpawnDeadline)
+    {
+        GetWorldTimerManager().ClearTimer(GhostSpawnRetryTimer);
+        UE_LOG(LogTemp, Error, TEXT("[GhostSpawn] Player readiness timed out; ghost was not spawned."));
+        return;
+    }
+    if (!GameState || GameState->PlayerArray.IsEmpty()) return;
+    int32 ReadyPlayers = 0;
+    for (APlayerState* State : GameState->PlayerArray)
+    {
+        if (!IsValid(State) || State->IsOnlyASpectator()) continue;
+        APlayerSessionState* PS = Cast<APlayerSessionState>(State);
+        if (!PS) return;
+        AGOCLEANCharacter* Pawn = Cast<AGOCLEANCharacter>(PS->GetPawn());
+        APlayerController* PC = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
+        if (!IsValid(Pawn) || !Pawn->HasActorBegunPlay() || !PC ||
+            !PC->HasClientLoadedCurrentWorld() || !PS->IsAlive()) return;
+        ++ReadyPlayers;
+    }
+    if (ReadyPlayers == 0) return;
+    // Include controllers still travelling, whose Pawn/PlayerState may not be ready yet.
+    for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+    {
+        APlayerController* PC = It->Get();
+        if (!PC) return;
+        APlayerState* PS = PC->PlayerState;
+        if (PS && PS->IsOnlyASpectator()) continue;
+        if (!PS || !PC->HasClientLoadedCurrentWorld() || !PC->GetPawn()) return;
+    }
+    GetWorldTimerManager().ClearTimer(GhostSpawnRetryTimer);
+    bGhostSpawnCompleted = SpawnGhostFromPoint(GhostSpawnPoint);
+}
+
+bool AInGameGameMode::SpawnGhostFromPoint(AGhostSpawnPoint* Point)
+{
+    UGMapManager* Map = GetWorld()->GetSubsystem<UGMapManager>();
+    if (!IsValid(Point) || !Point->GhostClass || !Map ||
+        !Map->GetZoneData(Point->InitialZoneId) || Point->PatrolPoints.IsEmpty())
+    {
+        UE_LOG(LogTemp, Error, TEXT("[GhostSpawn] Missing class, valid initial zone, or patrol points."));
+        return false;
+    }
+    for (ATargetPoint* Patrol : Point->PatrolPoints)
+    {
+        if (!IsValid(Patrol) || Patrol->GetWorld() != GetWorld())
+        {
+            UE_LOG(LogTemp, Error, TEXT("[GhostSpawn] Invalid patrol point."));
+            return false;
+        }
+    }
+    const FTransform Transform = Point->GetActorTransform();
+    AGhostBase* Ghost = GetWorld()->SpawnActorDeferred<AGhostBase>(Point->GhostClass,
+        Transform, this, nullptr, ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding);
+    if (!Ghost)
+    {
+        UE_LOG(LogTemp, Error, TEXT("[GhostSpawn] Spawn failed at %s."), *Transform.GetLocation().ToString());
+        return false;
+    }
+    Ghost->SetReplicates(true);
+    Ghost->SetReplicateMovement(true);
+    Ghost->AIControllerClass = AGhostAIController::StaticClass();
+    Ghost->AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
+    Ghost->PatrolPoints.Reset();
+    for (ATargetPoint* Patrol : Point->PatrolPoints) Ghost->PatrolPoints.Add(Patrol);
+    UGameplayStatics::FinishSpawningActor(Ghost, Transform);
+    if (!IsValid(Ghost)) return false;
+    if (!Cast<AGhostAIController>(Ghost->GetController()))
+    {
+        UE_LOG(LogTemp, Error, TEXT("[GhostSpawn] Ghost AI possession failed."));
+        Ghost->Destroy();
+        return false;
+    }
+    Map->GhostEnteredZone(Point->InitialZoneId, Ghost);
+    SpawnedGhost = Ghost;
+    UE_LOG(LogTemp, Log, TEXT("[GhostSpawn] Spawned %s in %s."),
+        *Ghost->GetName(), *Point->InitialZoneId.ToString());
+    return true;
 }

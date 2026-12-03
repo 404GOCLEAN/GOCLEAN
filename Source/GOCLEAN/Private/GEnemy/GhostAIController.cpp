@@ -94,8 +94,6 @@ void AGhostAIController::InitActivityLevel()
 void AGhostAIController::BeginPlay()
 {
 	Super::BeginPlay();
-
-	MoveToPatrolPoint();
 }
 
 void AGhostAIController::Tick(float DeltaTime)
@@ -127,6 +125,8 @@ void AGhostAIController::OnPossess(APawn* InPawn)
 	bCanRageEvent = true;
 
 	GetWorld()->GetTimerManager().SetTimer(CheckRageEventConditionHandle, this, &AGhostAIController::CheckRageEventCondition, 10.0f, true);
+    GetWorldTimerManager().SetTimerForNextTick(
+        FTimerDelegate::CreateUObject(this, &AGhostAIController::MoveToPatrolPoint));
 }
 
 
